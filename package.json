@@ -1,0 +1,17 @@
+{
+  "name": "yiyo-resibo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild entry.tsx --bundle --minify --outfile=preview.js && tailwindcss --config tailwind.config.cjs --input input.css --output preview.css --minify && node assemble.cjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "esbuild": "^0.25.12",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.15.4",
+    "tailwindcss": "^3.4.19"
+  }
+}

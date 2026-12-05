@@ -1,0 +1,19 @@
+# Dependencies and build output
+node_modules/
+/preview.js
+/preview.css
+/public/Resibo_Preview.html
+
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local receipt exports
+resibo-full-backup-*.json
+resibo-expenses-*.csv
