@@ -3,6 +3,12 @@ node_modules/
 /preview.js
 /preview.css
 /public/Resibo_Preview.html
+/public/ocr/
+/public/index.html
+/public/manifest.webmanifest
+/public/icon-192.png
+/public/icon-512.png
+/public/service-worker.js
 
 # Local configuration and logs
 .env

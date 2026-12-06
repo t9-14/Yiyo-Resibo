@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { readReceiptPhoto } from './receipt-ocr';
 import {
   Home,
   Receipt,
@@ -11,10 +12,7 @@ import {
   ArrowUpDown,
   Camera,
   Upload,
-  Zap,
-  ZapOff,
   RotateCw,
-  Crop,
   Check,
   CheckCircle2,
   AlertTriangle,
@@ -31,7 +29,6 @@ import {
   User,
   Moon,
   Sun,
-  RefreshCw,
   Package,
   ExternalLink,
   X,
@@ -45,7 +42,6 @@ import {
   ArrowRight,
   Image as ImageIcon,
   ShieldCheck,
-  HelpCircle,
   Share2,
   Code2,
   Copy,
@@ -895,9 +891,6 @@ export default function App() {
         .resibo-receipt-icon { display:grid; place-items:center; width:26px; height:30px; flex-shrink:0; color:var(--r-muted); }
         .resibo-ledger-list { border-block:1px solid var(--r-line); }
         .resibo-sample-label { font-size:11px; color:var(--r-muted); }
-        .resibo-viewfinder { background: radial-gradient(ellipse at center,#283B32 0%,#111D18 65%,#0B1210 100%); }
-        .resibo-scan-frame { flex-shrink:0; max-height:45vh; }
-        .resibo-scan-frame img { max-height:100%; }
         .resibo-screen h2, .resibo-review h3 { letter-spacing:-.2px; }
         .resibo-shell .resibo-content [class*="rounded-2xl"] { border-radius:10px; }
         .resibo-shell .resibo-content [class*="text-[10px]"] { font-size:11px; }
@@ -952,7 +945,7 @@ export default function App() {
                 setManualReceiptPhoto(url);
                 setActiveScreen('manual');
               }}
-              onReviewSample={(draft) => {
+              onReviewReceipt={(draft) => {
                 setDraftReceipt(draft);
                 setActiveScreen('review');
               }}
@@ -1375,15 +1368,15 @@ function HomeDashboard({
 // SCREEN 2 — RECEIPT SCANNER (CAMERA / UPLOAD / SAMPLE RECEIPTS + CROP/ROTATE)
 // ============================================================================
 
-function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
-  const [flashOn, setFlashOn] = useState(false);
+function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewReceipt }) {
   const [selectedSampleIdx, setSelectedSampleIdx] = useState(0);
-  const [showTips, setShowTips] = useState(false);
   const [previewStage, setPreviewStage] = useState(null);
   const [rotation, setRotation] = useState(0);
-  const [cropTight, setCropTight] = useState(false);
+  const cameraInputRef = useRef(null);
   const fileInputRef = useRef(null);
   const [uploadError, setUploadError] = useState('');
+  const [scanStatus, setScanStatus] = useState('');
+  const [scanError, setScanError] = useState('');
 
   const activeSample = SCANNER_SAMPLE_TEMPLATES[selectedSampleIdx];
   const samplePreviewSvg = useMemo(
@@ -1398,10 +1391,10 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
     [activeSample]
   );
 
-  const handleShutterCapture = () => {
+  const openSample = () => {
     setUploadError('');
+    setScanError('');
     setRotation(0);
-    setCropTight(false);
     setPreviewStage({
       url: samplePreviewSvg,
       templateData: activeSample,
@@ -1412,20 +1405,25 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
     setUploadError('');
-    if (!file.type.startsWith('image/')) {
+    setScanError('');
+    if (file.type && !file.type.startsWith('image/')) {
       setUploadError('Choose an image file for your receipt.');
       return;
     }
     const reader = new FileReader();
     reader.onerror = () => setUploadError('Could not open that photo. Try another image.');
-    reader.onload = () => {
-      setRotation(0);
-      setCropTight(false);
-      setPreviewStage({
-        url: reader.result,
-        isRealPhoto: true
-      });
+    reader.onload = async () => {
+      try {
+        const image = new Image();
+        image.src = String(reader.result);
+        await image.decode();
+        setRotation(0);
+        setPreviewStage({ url: reader.result, isRealPhoto: true });
+      } catch {
+        setUploadError('Could not open that photo. Try a JPEG or PNG.');
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -1433,7 +1431,7 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
   const reviewSample = () => {
     const sample = previewStage.templateData;
     const id = Date.now();
-    onReviewSample({
+    onReviewReceipt({
       ...sample,
       id: `rec-${id}`,
       mode,
@@ -1446,7 +1444,33 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
     });
   };
 
-  // Post-capture Crop, Rotate & Verify Preview Screen
+  const scanPhoto = async () => {
+    setScanError('');
+    setScanStatus('Starting text recognition…');
+    try {
+      const { photo, receipt, rawText } = await readReceiptPhoto(previewStage.url, rotation, setScanStatus);
+      const id = Date.now();
+      onReviewReceipt({
+        ...receipt,
+        id: `rec-${id}`,
+        mode,
+        isSample: false,
+        source: 'scan',
+        ocrDraft: true,
+        rawText,
+        posExported: false,
+        imageUrl: photo,
+        items: receipt.items.map((item, index) => ({ ...item, id: `item-${id}-${index}` }))
+      });
+    } catch {
+      setScanError(location.protocol === 'file:'
+        ? 'Open the browser preview link to scan, or enter details manually.'
+        : 'Could not read this photo. Try a clearer image or enter details manually.');
+    } finally {
+      setScanStatus('');
+    }
+  };
+
   if (previewStage) {
     return (
       <div className="resibo-scanner h-full flex flex-col bg-[#0B1210] text-white">
@@ -1454,6 +1478,7 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
         <div className="px-4 py-3 flex items-center justify-between border-b border-white/10">
           <button
             onClick={() => setPreviewStage(null)}
+            disabled={Boolean(scanStatus)}
             className="flex items-center gap-1 text-xs font-semibold text-slate-300 hover:text-white"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1466,62 +1491,47 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
         </div>
 
         {/* Receipt Image Canvas */}
-        <div className="flex-1 flex items-center justify-center p-5 overflow-hidden relative">
+        <div className="flex-1 min-h-0 flex items-center justify-center p-5 overflow-hidden">
           <div
-            className={`transition-all duration-200 border-2 border-[#34D399] rounded-xl overflow-hidden bg-white shadow-2xl flex items-center justify-center ${
-              cropTight ? 'w-[220px] h-[340px]' : 'w-[260px] h-[410px]'
-            }`}
-            style={{ transform: `rotate(${rotation}deg)` }}
+            className="flex h-full max-h-[410px] w-full max-w-sm items-center justify-center"
           >
             <img
               src={previewStage.url}
-              alt="Captured receipt preview"
-              className="w-full h-full object-contain"
+              alt="Receipt preview"
+              className="h-full w-full object-contain"
+              style={{ transform: `rotate(${rotation}deg) scale(${rotation % 180 ? 0.7 : 1})` }}
             />
           </div>
         </div>
 
-        {/* Crop & Rotate Toolbar */}
         <div className="px-4 py-3 bg-[#121D1A] border-t border-white/10 space-y-3">
-          <div className="flex items-center justify-center gap-3">
-            <button
-              onClick={() => setCropTight((prev) => !prev)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
-                cropTight
-                  ? 'bg-[#34D399]/20 border-[#34D399] text-[#34D399]'
-                  : 'border-white/15 text-slate-300 hover:bg-white/5'
-              }`}
-            >
-              <Crop className="w-3.5 h-3.5" />
-              <span>{cropTight ? 'Cropped Tight' : 'Auto-Crop Edges'}</span>
-            </button>
-
+          {previewStage.isRealPhoto && <div className="flex justify-center">
             <button
               onClick={() => setRotation((r) => (r + 90) % 360)}
+              disabled={Boolean(scanStatus)}
               className="px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border border-white/15 text-slate-300 hover:bg-white/5"
             >
               <RotateCw className="w-3.5 h-3.5" />
               <span>Rotate 90°</span>
             </button>
-          </div>
+          </div>}
 
-          {previewStage.isRealPhoto && (
-            <p className="text-xs leading-relaxed text-slate-300">
-              This prototype does not read text from photos. Enter the details using your attached photo.
-            </p>
-          )}
+          {scanStatus && <p role="status" className="text-xs text-slate-200">{scanStatus}</p>}
+          {scanError && <p role="alert" className="text-xs text-rose-200">{scanError}</p>}
           <div className="grid grid-cols-2 gap-2.5">
             <button
-              onClick={() => setPreviewStage(null)}
+              onClick={previewStage.isRealPhoto ? () => onUsePhoto(previewStage.url) : () => setPreviewStage(null)}
+              disabled={Boolean(scanStatus)}
               className="py-3 rounded-xl border border-white/20 text-xs font-semibold text-white hover:bg-white/5"
             >
-              Retake
+              {previewStage.isRealPhoto ? 'Enter manually' : 'Retake'}
             </button>
             <button
-              onClick={previewStage.isRealPhoto ? () => onUsePhoto(previewStage.url) : reviewSample}
-              className="py-3 rounded-xl bg-[#115E59] hover:bg-[#0F504C] border border-[#34D399]/40 text-xs font-bold text-white flex items-center justify-center gap-1.5"
+              onClick={previewStage.isRealPhoto ? scanPhoto : reviewSample}
+              disabled={Boolean(scanStatus)}
+              className="py-3 rounded-xl bg-[#115E59] hover:bg-[#0F504C] disabled:opacity-60 border border-[#34D399]/40 text-xs font-bold text-white flex items-center justify-center gap-1.5"
             >
-              <span>{previewStage.isRealPhoto ? 'Enter details' : 'Review sample'}</span>
+              <span>{previewStage.isRealPhoto ? 'Read receipt' : 'Review sample'}</span>
               <ArrowRight className="w-4 h-4 text-[#34D399]" />
             </button>
           </div>
@@ -1530,144 +1540,34 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
     );
   }
 
-  // Live Viewfinder & Sample Receipt Simulator
   return (
-    <div className="resibo-scanner h-full flex flex-col bg-[#0B1210] text-white">
-      {/* Top Controls */}
-      <div className="px-4 py-3 flex items-center justify-between z-10">
-        <button
-          onClick={onBack}
-          className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20"
-          aria-label="Close scanner"
-        >
-          <X className="w-4 h-4" />
+    <div className="resibo-scanner h-full flex flex-col overflow-y-auto bg-[#0B1210] text-white">
+      <header className="flex items-center gap-3 border-b border-white/10 px-4 py-3">
+        <button onClick={onBack} aria-label="Close scanner" className="grid h-11 w-11 place-items-center rounded-lg hover:bg-white/10">
+          <X aria-hidden="true" className="h-5 w-5" />
         </button>
-
-        <span className="text-xs font-bold tracking-wide">Scan receipt</span>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowTips((prev) => !prev)}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
-              showTips ? 'bg-[#34D399] text-[#0B1210]' : 'bg-white/10 text-white'
-            }`}
-            aria-label="Capture tips"
-          >
-            <HelpCircle className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setFlashOn((f) => !f)}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
-              flashOn ? 'bg-amber-400 text-[#0B1210]' : 'bg-white/10 text-white'
-            }`}
-            aria-label="Toggle flash"
-          >
-            {flashOn ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Collapsible Capture Tips */}
-      {showTips && (
-        <div className="mx-4 mb-2 p-3 rounded-xl bg-[#16221F] border border-[#34D399]/30 text-[11px] space-y-1 text-slate-200">
-          <div className="font-bold text-[#34D399] flex items-center gap-1">
-            <Info className="w-3.5 h-3.5" />
-            <span>Tips for a clear receipt photo</span>
-          </div>
-          <p>• Flatten crumpled paper receipts on a dark table.</p>
-          <p>• Keep the merchant header and bottom PHP total inside the mint brackets.</p>
-          <p>• Use Upload Photo for existing gallery screenshots or GCash receipts.</p>
-        </div>
-      )}
-
-      {uploadError && <p role="alert" className="px-4 py-2 text-xs text-rose-200">{uploadError}</p>}
-
-      {/* Viewfinder Frame with Mint Edge Detection Overlay */}
-      <div className="resibo-viewfinder flex-1 min-h-0 relative flex flex-col items-center justify-center px-6 overflow-auto">
-        {flashOn && <div className="absolute inset-0 bg-amber-100/10 pointer-events-none" />}
-
-        {/* Simulated Receipt Inside Viewfinder */}
-        <div className="resibo-scan-frame relative w-[235px] h-[320px] flex items-center justify-center">
-          {/* Corner Edge Detection Brackets */}
-          <div className="absolute -top-1 -left-1 w-7 h-7 border-t-[3px] border-l-[3px] border-[#34D399] rounded-tl-lg" />
-          <div className="absolute -top-1 -right-1 w-7 h-7 border-t-[3px] border-r-[3px] border-[#34D399] rounded-tr-lg" />
-          <div className="absolute -bottom-1 -left-1 w-7 h-7 border-b-[3px] border-l-[3px] border-[#34D399] rounded-bl-lg" />
-          <div className="absolute -bottom-1 -right-1 w-7 h-7 border-b-[3px] border-r-[3px] border-[#34D399] rounded-br-lg" />
-
-          {/* Edge Detected Badge */}
-          <div className="absolute -top-7 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#115E59]/90 border border-[#34D399]/50 text-[10px] font-semibold text-[#34D399] whitespace-nowrap">
-            Sample receipt preview
-          </div>
-
-          <img
-            src={samplePreviewSvg}
-            alt="Viewfinder thermal receipt"
-            className="w-[215px] h-[300px] object-contain rounded-sm opacity-95"
-          />
-        </div>
-
-        {/* Simulated Sample Selector Pill */}
-        <div className="mt-4 w-full max-w-[310px]">
-          <div className="text-[10px] uppercase tracking-wider text-slate-400 text-center mb-1.5 font-semibold">
-            Demo receipts · or upload your own photo
-          </div>
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            {SCANNER_SAMPLE_TEMPLATES.map((tpl, idx) => (
-              <button
-                key={tpl.id}
-                onClick={() => setSelectedSampleIdx(idx)}
-                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10px] font-semibold border transition-colors ${
-                  selectedSampleIdx === idx
-                    ? 'bg-[#115E59] border-[#34D399] text-white'
-                    : 'bg-white/5 border-white/10 text-slate-300'
-                }`}
-              >
-                {tpl.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Camera Controls: Upload Photo | Shutter | Quick Mode */}
-      <div className="px-6 pt-3 pb-6 bg-[#121D1A] border-t border-white/10 flex items-center justify-between">
-        {/* Upload Real Image Input */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handleFileUpload}
-          className="hidden"
-        />
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-center gap-1 text-slate-300 hover:text-white"
-        >
-          <div className="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center">
-            <Upload className="w-5 h-5 text-[#34D399]" />
-          </div>
-          <span className="text-[10px] font-semibold">Upload Photo</span>
+        <h1 className="text-base font-semibold">Scan receipt</h1>
+      </header>
+      <div className="mx-auto w-full max-w-sm space-y-4 px-5 py-8">
+        <p className="text-sm leading-relaxed text-slate-300">Lay the receipt flat in good light. Fill the frame with the whole receipt, from store name to total.</p>
+        <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleFileUpload} hidden />
+        <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileUpload} hidden />
+        <button onClick={() => cameraInputRef.current?.click()} className="flex min-h-[48px] w-full items-center gap-2 rounded-lg bg-[#115E59] px-4 text-sm font-semibold hover:bg-[#0F504C]">
+          <Camera aria-hidden="true" className="h-5 w-5" /> Take photo
         </button>
-
-        {/* Shutter Button */}
-        <button
-          onClick={handleShutterCapture}
-          aria-label="Capture sample receipt"
-          className="w-16 h-16 rounded-full border-4 border-[#34D399] p-1 flex items-center justify-center active:scale-95 transition-transform"
-        >
-          <div className="w-full h-full rounded-full bg-white" />
+        <button onClick={() => fileInputRef.current?.click()} className="flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-white/25 px-4 text-sm font-semibold hover:bg-white/5">
+          <Upload aria-hidden="true" className="h-5 w-5" /> Upload Photo
         </button>
-
-        {/* Sample Switch Shortcut */}
-        <button
-          onClick={() => setSelectedSampleIdx((i) => (i + 1) % SCANNER_SAMPLE_TEMPLATES.length)}
-          className="flex flex-col items-center gap-1 text-slate-300 hover:text-white"
-        >
-          <div className="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center">
-            <RefreshCw className="w-4 h-4" />
+        {uploadError && <p role="alert" className="text-sm text-rose-200">{uploadError}</p>}
+        <details className="border-t border-white/15 pt-4">
+          <summary className="cursor-pointer text-sm text-slate-300">Try a demo receipt</summary>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <select aria-label="Demo receipt" value={selectedSampleIdx} onChange={e => setSelectedSampleIdx(Number(e.target.value))} className="min-w-0 rounded border border-white/25 bg-[#121D1A] px-2 text-sm">
+              {SCANNER_SAMPLE_TEMPLATES.map((sample, index) => <option key={sample.id} value={index}>{sample.label}</option>)}
+            </select>
+            <button onClick={openSample} className="min-h-[44px] rounded px-2 text-sm font-semibold text-[#9BE2BE]">Open sample</button>
           </div>
-          <span className="text-[10px] font-semibold">Next Sample</span>
-        </button>
+        </details>
       </div>
     </div>
   );
@@ -1678,16 +1578,17 @@ function ReceiptScannerScreen({ mode, onBack, onUsePhoto, onReviewSample }) {
 // ============================================================================
 
 function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onCancel, onSave }) {
+  const { ocrDraft, rawText, ...receipt } = draft;
   const [merchant, setMerchant] = useState(draft.merchant || '');
-  const [date, setDate] = useState(draft.date || '2026-12-06');
-  const [time, setTime] = useState(draft.time || '10:00');
+  const [date, setDate] = useState(draft.date || (ocrDraft ? '' : '2026-12-06'));
+  const [time, setTime] = useState(draft.time ?? (ocrDraft ? '' : '10:00'));
   const [receiptNumber, setReceiptNumber] = useState(draft.receiptNumber || '');
   const [paymentMethod, setPaymentMethod] = useState(draft.paymentMethod || 'Cash');
   const [category, setCategory] = useState(
     categories.includes(draft.category) ? draft.category : categories[0]
   );
   const [discount, setDiscount] = useState(Number(draft.discount) || 0);
-  const [receiptTotal, setReceiptTotal] = useState(Number(draft.total) || 0);
+  const [receiptTotal, setReceiptTotal] = useState(ocrDraft && draft.total === null ? '' : Number(draft.total) || 0);
   const [notes, setNotes] = useState(draft.notes || '');
   const [items, setItems] = useState(draft.items || []);
   const [imageExpanded, setImageExpanded] = useState(false);
@@ -1741,7 +1642,11 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
       setErrorMsg('Please enter the merchant or supplier name.');
       return;
     }
-    if (items.length === 0) {
+    if (ocrDraft && (!date || !Number.isFinite(Number(receiptTotal)) || Number(receiptTotal) <= 0)) {
+      setErrorMsg('Enter the receipt date and a total greater than zero.');
+      return;
+    }
+    if (items.length === 0 && !ocrDraft && draft.items?.length !== 0) {
       setErrorMsg('Please include at least one line item.');
       return;
     }
@@ -1754,7 +1659,7 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
     }));
 
     onSave({
-      ...draft,
+      ...receipt,
       merchant: merchant.trim(),
       date,
       time,
@@ -1785,6 +1690,13 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
       {/* Scrollable Body */}
       <div className="resibo-review flex-1 overflow-y-auto no-scrollbar px-5 py-5 space-y-4">
         <div><h2 className="resibo-page-title">Check the details</h2><p className={`text-sm mt-1 ${theme.textSecondary}`}>{draft.isSample ? 'This example will be saved as a sample receipt.' : 'Review each field against the original receipt.'}</p></div>
+        {ocrDraft && <p className={`text-xs ${theme.textSecondary}`}>Check the total and items against the photo. Unclear details may be left blank.</p>}
+        {rawText && (
+          <details className="resibo-panel p-3">
+            <summary className="cursor-pointer text-xs font-semibold">Text read from the photo</summary>
+            <pre className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed">{rawText}</pre>
+          </details>
+        )}
         {/* Collapsible Receipt Thumbnail Preview */}
         {draft.imageUrl && (
           <div className={`rounded-xl border ${theme.border} ${theme.surface} overflow-hidden`}>
@@ -1813,7 +1725,7 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
         )}
 
         {/* Math Verification / Discrepancy Banner */}
-        {hasDiscrepancy ? (
+        {items.length > 0 && (hasDiscrepancy ? (
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -1827,19 +1739,19 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
                 </p>
               </div>
             </div>
-            <button
+            {!ocrDraft && <button
               onClick={() => setReceiptTotal(expectedTotal)}
               className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-[10px] font-bold"
             >
               Sync Total
-            </button>
+            </button>}
           </div>
         ) : (
           <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2 text-[11px] text-emerald-700 dark:text-[#34D399] font-medium">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>Math verified: Line items match receipt total ({formatCurrency(receiptTotal, currency)}).</span>
           </div>
-        )}
+        ))}
 
         {errorMsg && (
           <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs font-medium">
@@ -1955,6 +1867,7 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
           </div>
 
           <div className="space-y-2.5">
+            {ocrDraft && items.length === 0 && <p className={`text-xs ${theme.textSecondary}`}>No line items were recognized. Add them here or save just the receipt total.</p>}
             {items.map((item) => {
               const lineTotal = (Number(item.qty) || 0) * (Number(item.unitPrice) || 0);
               return (
@@ -2089,7 +2002,7 @@ function ReceiptReviewScreen({ draft, categories, currency, theme, darkMode, onC
           className="w-full py-3 rounded-xl bg-[#115E59] hover:bg-[#0F504C] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm"
         >
           <CheckCircle2 className="w-4 h-4 text-[#34D399]" />
-          <span>Confirm & Save Receipt ({formatCurrency(receiptTotal, currency)})</span>
+          <span>{ocrDraft && receiptTotal === '' ? 'Confirm & Save Receipt' : `Confirm & Save Receipt (${formatCurrency(receiptTotal, currency)})`}</span>
         </button>
       </div>
     </div>
